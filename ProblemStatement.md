@@ -1,173 +1,226 @@
-# Problem Statement — AI-Powered HRMS Portal (Round 1)
-
-**Source:** `Antino_Technical_Assessment_Round_1.pdf` (Antino Labs Private Limited, 3 pages)  
-**Scenario:** Northwind Labs is a fictional 40-person company currently running HR on spreadsheets. Build the HRMS portal its HR manager, managers, and employees would use.  
-**Expected Effort:** 8–10 hours. *A smaller scope done correctly beats a large scope that is half working.*  
-**Assessment Criteria:** Whether it works, whether the rules are right, and whether you understand what you shipped.  
-**AI Tool Usage:** Allowed (ChatGPT, Claude, Gemini, etc.) — must document how they were used and two mistakes AI made that you caught.
+# Problem Statement — AI-Powered HRMS Portal
+**Source:** `Antino_Technical_Assessment_Round_1.pdf` (Antino Technical Assessment, Round 1)
+**Purpose of this file:** Permanent reference — full understanding of what must be built, broken into segments, with dependencies correlated and every constraint captured. Read this before writing any code.
 
 ---
 
-## 1. Roles & Server-Side Access Control (RBAC)
+## 1. Scenario (the "who" and "why")
 
-> **Critical Rule:** Access must be enforced **on the server** (API/backend), not just hidden in the UI. Evaluators will explicitly test this (e.g., logging in as an employee and requesting another employee's record).
+**Northwind Labs** — a *fictional 40-person company* currently running HR on spreadsheets.
+We build the portal its **HR manager** and **employees** would use.
 
-| Role | Access Scope |
-| :--- | :--- |
-| **HR Admin** | Full access across all employees, attendance, leave, dashboard, and AI features. |
-| **Manager** | Sees and approves/rejects leave for **their own team (direct reports) only**. |
-| **Employee** | Sees and edits **only their own data**. Cannot view or mutate other employees' records. |
+Key implications of the scenario:
+- Scale is small (40 employees) — but the engineering must be correct, not "startup-hacky".
+- Real users: one HR admin (power user), a few managers (team-scoped), many employees (self-scoped).
+- Replacement for spreadsheets ⇒ data integrity (balances, history) is the whole point.
 
-### Correlations & Edge Cases
-- **Deactivated employees** cannot log in (must be rejected at authentication/token-validation level on the server), while their historical data (attendance, leave records, audit trail) stays preserved.
-- **Manager assignment** in the Employees module directly defines what a Manager can see and approve in the Leave and Dashboard modules.
-- Every API endpoint touching employee data, attendance, leave, or approvals must derive identity from the authenticated session/token and enforce role + ownership/team checks server-side.
+## 2. Hard Constraints (non-negotiable)
 
----
-
-## 2. Required Core Modules
-
-### 2.1 Employees
-- **Capabilities:** Add, edit, deactivate, search, and assign a manager.
-- **Rules:**
-  - Deactivated employees **cannot log in**, but their history remains intact.
-  - Supports manager assignment (self-referential hierarchy: `manager_id` -> `employee_id`).
-  - Seeded from the attached employee file.
-- **Correlations:**
-  - Feeds **Headcount** on Dashboard (decide & document whether headcount counts active employees only).
-  - Feeds **Manager's team scope** for RBAC and Leave approvals.
-  - Feeds **Join date** used for mid-year pro-rated leave balance calculations.
-
-### 2.2 Attendance
-- **Capabilities:** Mark `present`, `absent`, or `half-day` per day, with a **monthly view per employee**.
-- **Correlations:**
-  - Feeds **Today's attendance** summary on the Dashboard.
-  - Check whether approved leave or weekends/holidays interact with attendance marking (if unspecified, make a clear decision and document it in `README.md`).
-
-### 2.3 Leave
-- **Capabilities:** Apply, approve, reject, cancel, with balances following the exact rules in Section 3.
-- **Correlations:**
-  - Depends on **Employees** (join date for pro-rating, manager assignment for approval routing).
-  - Depends on **Holidays** seed file (to exclude holidays and weekends from leave day count).
-  - Feeds **Pending approvals** on the Dashboard (scoped by role: HR Admin sees all, Manager sees own team's pending requests).
-  - Must enforce **server-side RBAC** (only HR Admin or the employee's Manager can approve/reject; Employee can apply and cancel their own).
-
-### 2.4 Dashboard
-- **Metrics required:**
-  1. **Headcount**
-  2. **Today's attendance**
-  3. **Pending approvals**
-- **Correlations:** Aggregates live persisted data from Employees, Attendance, and Leave modules, respecting role-based visibility where applicable.
+| # | Constraint | Detail |
+|---|-----------|--------|
+| 1 | Time | Submit within given time frame. Expected effort **8–10 hours**. |
+| 2 | Scope trade-off | *"A smaller scope done correctly beats a large scope that is half working."* |
+| 3 | AI tools allowed | ChatGPT / Claude / Gemini etc. permitted. Must disclose usage in the one-page note. |
+| 4 | Assessment criteria | (a) Does it work? (b) Are the rules right? (c) Do I understand what I shipped? |
+| 5 | Real LLM | The AI feature **must call a real LLM**. |
+| 6 | Graceful degradation | App **must still run without an API key**, AI parts clearly disabled. Must state which parts use an LLM and which are plain rules. |
+| 7 | Git hygiene | Commit as you work — a single final commit is marked down. |
+| 8 | Secrets | No secrets in the repo. |
 
 ---
 
-## 3. Leave Rules (Implement Exactly)
+## 3. Segment Breakdown
 
-Every rule below must be implemented precisely and covered by automated tests:
+### Segment A — Roles & Access Control (foundation for everything)
+Three roles:
+1. **HR admin** — full access.
+2. **Manager** — sees and approves leave **for their own team only**.
+3. **Employee** — sees and edits **only their own data**.
 
-1. **Casual Leave (CL):** 12 days/year, credited **1 day per month**, **no carry-forward**.
-2. **Sick Leave (SL):** 8 days/year, credited on **1 January**.
-3. **Working-Day Exclusion:** Weekends (Saturday & Sunday) and the **supplied holiday list** do **not** count as leave days.
-4. **No Overlap:** A leave request **cannot overlap** another `pending` or `approved` request for the same employee.
-5. **Balance Check & Reservation:** A request **cannot exceed** the available balance; `pending` requests **reserve** balance immediately.
-6. **Mid-Year Joiner Pro-Rating:** Someone who joins mid-year gets a **pro-rated balance**.
-7. **Refund on Reject/Cancel:** Cancelling or rejecting a request **returns** the reserved/used days to the available balance.
+⚠️ **Critical rule:** Access must be enforced **on the server**, not only hidden in the UI.
+(Evaluators will log in as an employee and try to request another employee's record via the app/API.)
 
-> **Rule for Ambiguities:** If any rule is unclear, make a sensible, consistent decision and **document it in your `README.md`** (and in the one-page note).
+Design implications:
+- Every API endpoint needs server-side authorization checks, not just route guards in the SPA.
+- "Own team" = employees whose assigned manager == this manager. Needs the manager assignment (Segment B) to exist first.
+- Managers are themselves employees (they have their own leave, attendance, profile) — need to decide who approves a manager's leave (see Ambiguities).
 
-### Ambiguities to Decide & Document Early
-- **CL monthly credit timing:** Is CL credited on the 1st of each month (so by month `m`, a full-year employee has `m` days available), and how does pro-rating work if an employee joins mid-month?
-- **SL mid-year pro-rating:** Exact rounding rule (e.g., `floor`, `round`, or nearest 0.5 day) for `8 * (remaining_months / 12)`.
-- **Cancellation of already-approved leave:** Can an employee cancel an approved future request, or only pending requests? (And can past leave be cancelled?)
-- **Zero-day request:** Reject leave requests whose date range contains only weekends/holidays (0 chargeable days).
-- **Half-day leave:** Support or explicitly disallow if out of scope (document choice).
-- **Employee editing own data:** Which fields an Employee can edit (e.g., contact/personal details) vs. HR-only fields (e.g., role, manager, join date, active status, leave balances).
-- **Dashboard headcount & today's attendance:** Active employees only; how unmarked employees are counted.
+### Segment B — Employees Module
+Operations required:
+- Add employee
+- Edit employee
+- **Deactivate** employee (soft delete)
+- Search employees
+- Assign a manager to an employee
+
+Business rule:
+- Deactivated employees **cannot log in**, but **their history stays** (attendance records, leave requests, balances must survive and remain viewable).
+
+Correlations:
+- "Assign a manager" feeds Segment A (manager scoping) and Segment D (who approves whose leave).
+- "Deactivate" interacts with login/auth (Segment A) and with pending leave requests of the deactivated person (Ambiguity).
+
+### Segment C — Attendance Module
+- Mark **present / absent / half-day** per employee per day.
+- **Monthly view** per employee (a calendar or table of one employee's month).
+
+Correlations:
+- Half-day attendance ↔ leave (Ambiguity: does a half-day consume 0.5 casual leave? Must decide).
+- Dashboard "today's attendance" is derived from this module (Segment F).
+
+### Segment D — Leave Management (workflow layer)
+Operations: **Apply → Approve / Reject → Cancel**, with balances driven by the rule engine (Segment E).
+
+Correlations:
+- Approvals: only the correct manager (or HR admin) may act — server-enforced.
+- Cancelling or rejecting must **return the days** to the balance.
+- Pending requests **reserve** balance (so available balance = credited − approved − pending).
+
+### Segment E — Leave Rule Engine (the heart of the assessment — "implement exactly")
+| Rule | Exact statement from brief | Implementation notes |
+|------|---------------------------|---------------------|
+| E1 | Casual leave: **12 days/year**, credited **1 per month**, **no carry-forward** | Monthly accrual model. No carry-forward ⇒ at year end unused CL lapses. Decide: does "1 per month" accrue on the 1st, pro-rata daily, or at month end? |
+| E2 | Sick leave: **8 days/year**, credited **on 1 January** | Lump-sum annual grant. |
+| E3 | Weekends **and the supplied holiday list** do **not** count as leave days | Duration calc must exclude Sat/Sun (decide which days are the weekend) and every date in the holiday file. A leave "across a holiday weekend" is one of the fixed checks. |
+| E4 | A request **cannot overlap** another **pending or approved** request | Overlap check against that employee's own pending+approved date ranges. |
+| E5 | A request **cannot exceed available balance**; **pending requests reserve balance** | Available = credited − (approved + pending). Rejection/cancellation releases the reservation. |
+| E6 | Mid-year joiner gets a **pro-rated balance** | Based on join date. Decide formula (see Ambiguities) and apply consistently to CL (monthly accrual) and SL (annual grant). |
+| E7 | Cancelling or rejecting a request **returns the days** | State machine: pending → approved → cancelled/rejected; balance must be recomputed consistently at every transition. |
+| E8 | Unclear rule ⇒ **decide it and write the decision in the README** | Explicitly mandated. Every judgment call below in §5 must be documented. |
+
+### Segment F — Dashboard
+Three numbers/widgets (at minimum):
+1. **Headcount** (probably active vs total — decide; deactivated employees count?)
+2. **Today's attendance** (present / absent / half-day counts for today)
+3. **Pending approvals** (leave requests awaiting action — scoped per role? HR sees all, manager sees own team)
+
+### Segment G — AI Features (must call a real LLM) — two features, both built from attached files
+
+**G1. Policy Assistant (chat/Q&A)**
+- Answers employee questions from the **attached policy PDF only**.
+- Must **show which section it used** (citation of the source section).
+- If the answer is not in the document ⇒ must say **"I don't know"**.
+- Evaluators will ask **10 questions, 3 of which are NOT answerable** from the policy — the assistant must refuse the unanswerable ones, not hallucinate.
+
+**G2. Resume Screening**
+- Input: **attached job description + 5 resumes**.
+- Output: for **each requirement** in the JD, whether each resume **supports it**, with the **supporting line quoted** from the resume.
+- Per-requirement × per-resume matrix with verbatim evidence quotes.
+
+**Degradation & honesty requirements:**
+- Without an API key the app still runs; AI parts **clearly disabled** (not broken, not silently fake).
+- Document which parts use an LLM vs. plain rules. (E.g., leave-balance logic must be plain rules — only G1/G2 are LLM.)
+
+### Segment H — Seed Data
+- Load the **attached employee file** and **attached holiday file** as starting data.
+- (File not yet in `upload/` — see §7. Must be obtained before building.)
+
+### Segment I — Engineering Expectations (quality bar)
+1. **Data persists** across refresh *and* restart ⇒ real database or durable file storage, not in-memory.
+2. **Input validation** with **clear error messages** (e.g., "Insufficient balance: requested 5 days, available 3").
+3. **At least 5 automated tests on the leave rules** (best targets: E3 holiday-weekend exclusion, E4 overlap, E5 balance/reservation, E6 pro-rating, E7 return-of-days).
+4. **No secrets in repo** (API key via env var / `.env` git-ignored).
+5. **Commit as you work** (incremental commits, meaningful messages).
+
+### Segment J — Submission Package (5 items)
+1. **GitHub repo link.**
+2. **Live URL**, OR setup that runs in **≤ 3 commands** on Mac, Windows *and* Linux.
+3. **Demo logins for all three roles** (HR admin, manager, employee).
+4. **5-minute screen recording** of the main flows.
+5. **One-page note** covering exactly:
+   - Decisions made where the brief was unclear;
+   - Which AI tools were used and for what;
+   - **Two things the AI got wrong and how you caught them** (requires actually catching AI mistakes during development — keep notes as I go);
+   - What I would do with one more week.
 
 ---
 
-## 4. AI Features (Must Call a Real LLM)
+## 4. Dependency / Correlation Map (what feeds what)
 
-Both features must be built using the attached files, and **must gracefully degrade** when no API key is configured.
-
-### 4.1 Policy Assistant
-- **Input:** Employee questions + attached **policy PDF**.
-- **Requirements:**
-  - Answers employee questions **from the attached policy PDF only** (grounded RAG / context-injected retrieval).
-  - **Shows which section** of the policy it used (citation/section attribution).
-  - Explicitly responds **"I don't know"** for anything **not in the document**.
-- **Evaluation Check:** Evaluators will ask **10 questions**, **3 of which are not answerable** from the policy.
-
-### 4.2 Resume Screening
-- **Input:** Attached **job description (JD)** and **5 resumes**.
-- **Requirements:**
-  - For **each requirement** in the JD, show whether each resume **supports it** (e.g., Supported / Not Supported / Partial — clearly defined).
-  - Include the **supporting line quoted verbatim** from the resume when supported.
-
-### 4.3 Graceful Degradation & Transparency
-- **No-API-Key Mode:** The entire app **must still run without an API key**, with the AI parts **clearly disabled** (no crashes, clear UI/API message).
-- **Documentation:** Explicitly state **which parts use an LLM** and **which parts are plain rules** (e.g., deterministic leave calculations, holiday/weekend filtering, RBAC, quote verification, keyword/section retrieval vs. LLM synthesis/evaluation).
-
----
-
-## 5. Seed Data & Expected Evaluation Checks
-
-### 5.1 Seed Data
-- Load the attached **employee** file and **holiday** file as starting data.
-- *(Note: Confirm these attached files — employee list, holiday list, policy PDF, JD, and 5 resumes — are present in the workspace before implementation.)*
-
-### 5.2 Known Fixed Evaluation Checks
-Evaluators will run a fixed suite of checks, including:
-1. Applying for leave **across a holiday weekend** (verifying weekends + holidays are excluded from counted days).
-2. Logging in as an **employee** and **requesting another employee's record** (verifying server-side 403/404 enforcement).
-3. Asking the **Policy Assistant 10 questions** (7 answerable from the policy PDF, **3 unanswerable** expecting `"I don't know"`).
-
----
-
-## 6. Engineering Expectations
-
-- **Persistence:** Data must persist across browser refreshes and server restarts (real database, e.g., SQLite / Postgres — not in-memory only).
-- **Validation:** Input validation with clear, user-friendly error messages (both client and server).
-- **Automated Tests:** At least **5 automated tests** covering the leave rules.
-- **Security:** **No secrets in the repo** (use `.env` / `.env.example`, add `.env` to `.gitignore`).
-- **Git Discipline:** **Commit as you work** — a single final commit will be marked down.
-
----
-
-## 7. Submission Deliverables
-
-1. **GitHub repository link** (with clean incremental commit history and no secrets).
-2. **Live URL**, or local setup that runs in **3 commands or fewer** on Mac, Windows, and Linux.
-3. **Demo logins** for all three roles (`HR admin`, `Manager`, `Employee`).
-4. **5-minute screen recording** demonstrating the main flows.
-5. **A one-page note** covering:
-   - Decisions made where the brief was unclear.
-   - Which AI tools you used and for what.
-   - Two things the AI got wrong and how you caught them.
-   - What you would do with one more week.
-
----
-
-## 8. Requirement Correlation Map (How Segments Fit Together)
-
-```text
-Seed Data (Employees + Holidays)
-   │
-   ├──► Auth & Server-Side RBAC (Blocks deactivated users; enforces Admin/Manager/Employee scope)
-   │         │
-   │         ├──► Employees Module (CRUD, deactivate, search, assign manager)
-   │         │         ├──► Manager Hierarchy ──► Leave Approval Routing & Team Visibility
-   │         │         └──► Join Date ──────────► Mid-Year Pro-Rated Leave Balances
-   │         │
-   │         ├──► Attendance Module (Present / Absent / Half-day, monthly view)
-   │         │         └──► Today's Attendance ───► Dashboard
-   │         │
-   │         └──► Leave Module (Apply / Approve / Reject / Cancel + Exact Section 3 Rules)
-   │                   ├──► Holiday List ───────► Exclude Weekends & Holidays
-   │                   ├──► Pending Requests ───► Reserve Balance & Dashboard Pending Approvals
-   │                   └──► Reject / Cancel ────► Return Days to Balance
-   │
-   └──► AI Modules (Real LLM + Graceful Disable Without API Key)
-             ├──► Policy Assistant (Attached Policy PDF -> Answer + Section Cited / "I don't know")
-             └──► Resume Screening (Attached JD + 5 Resumes -> Per-Requirement Support + Quoted Line)
 ```
+Roles (A) ─────────────────────────────────────────────┐
+   │ uses                                              │ enforces on every endpoint
+   ▼                                                   ▼
+Employees (B) ── manager assignment ──► Manager team scope (A)
+   │        └─ join date ──► Pro-rating (E6)
+   │        └─ deactivation ─► Login block (A) + history retained
+   ▼
+Attendance (C) ── today's data ──► Dashboard (F)
+   │
+Leave workflow (D) ── approvals scoped by (A)+(B) ──► Dashboard pending count (F)
+   │        depends on holiday list (H) ──► day counting (E3)
+   │        depends on balances (E1/E2/E5/E6/E7)
+   ▼
+Rule Engine (E)  ◄── holiday file (H), join dates (B)
+   ▼
+Dashboard (F)  ◄── employees + attendance + leave
+   ▼
+AI (G)  ◄── policy PDF / JD / resumes (attachments) — independent of A–F except auth (employees ask assistant)
+   ▼
+Tests (I)  ◄── rule engine (E) is the primary test target
+   ▼
+Submission (J)  ◄── everything above
+```
+
+**Critical path:** B (employees + join dates) → H (holiday list) → E (rule engine) → D (leave workflow) → A enforcement on every endpoint → F dashboard → G AI → I tests → J package.
+Build the rule engine and server-side auth early — they are where most evaluation points live.
+
+---
+
+## 5. Ambiguities that must be DECIDED and logged in the README (per rule E8)
+
+1. **Weekend definition** — Sat+Sun? Confirm against the holiday file / policy.
+2. **Pro-rating formula** — CL: accrue 1/month starting from join month (or next full month)? SL: pro-rate 8 × (remaining months/12) or full grant? Boundary: joining on the 1st vs. mid-month.
+3. **Does "1 per month" of CL accrue in the join month itself** for mid-year joiners?
+4. **Half-day leave vs half-day attendance** — does a half-day leave request deduct 0.5 from balance? Does marking a half-day attendance relate to leave at all?
+5. **Leave year basis** — calendar year (Jan–Dec) or financial year? SL credited "on 1 January" implies calendar year, but confirm.
+6. **Can employees apply for past dates / backdated leave?** Any cut-off window?
+7. **Cancellation rules** — who can cancel (applicant only? HR too?), until when (only future-dated? only pending, or approved too?)?
+8. **Who approves a manager's leave / HR's leave?** (Self-approval must be prevented or explained.)
+9. **Can HR admin apply/approve as anyone**, or only via the employee's own manager?
+10. **Deactivated employee with pending requests** — auto-cancel (returns days) or leave pending forever?
+11. **Headcount on dashboard** — active only, or includes deactivated?
+12. **Monthly accrual timing** — credited on the 1st of each month, or earned at month end?
+13. **Negative balance protection** — pending reservation can make available 0; can a request exactly equal to available pass? (Yes — "cannot exceed" ⇒ equal is fine.)
+14. **Does rejected past-request also return days?** (Trivially yes — rejected never deducted.)
+15. **Search scope** — who can search all employees vs. own team (role-based result filtering?).
+
+Each decision ⇒ one line in the README ("Decision Log").
+
+## 6. Fixed Evaluation Checks (what they will run against the app)
+
+Known/announced examples (prepare explicitly for these):
+1. **Apply for leave across a holiday weekend** ⇒ day count must exclude Sat/Sun + listed holidays (E3).
+2. **Log in as an employee and request another employee's record** ⇒ must be blocked server-side (A).
+3. **Ask the assistant 10 questions, 3 unanswerable from the policy** ⇒ 7 answered with section citations, 3 answered "I don't know" (G1).
+4. (Implied by "fixed list") — the leave rules E1–E7 will be probed: overlap rejection, over-balance rejection, pending-reservation arithmetic, pro-rated mid-year joiner, cancel-returns-days.
+5. Persistence: data survives refresh and restart (I1).
+6. App runs without API key (2).
+
+## 7. Input Files Tracker
+
+| Attachment (referenced in brief) | Status | Needed for |
+|---|---|---|
+| Policy PDF | ❌ Not yet provided | G1 policy assistant |
+| Job description | ❌ Not yet provided | G2 resume screening |
+| 5 resumes | ❌ Not yet provided | G2 resume screening |
+| Employee file (seed) | ❌ Not yet provided | H seed data, ~40 employees, join dates, managers |
+| Holiday file (seed) | ❌ Not yet provided | E3 day counting, H seed data |
+| This assessment PDF | ✅ `upload/Antino_Technical_Assessment_Round_1.pdf` | — |
+
+## 8. Suggested Effort Plan (8–10 h budget)
+
+| Phase | Work | Hours |
+|---|---|---|
+| 0 | Read attachments, write Decision Log (§5), pick stack, scaffold repo + first commit | 1.0 |
+| 1 | Auth + roles + server-side enforcement, Employees CRUD + deactivate + manager assignment | 2.0 |
+| 2 | Rule engine (E1–E7) + leave apply/approve/reject/cancel workflow + 5+ tests | 2.5–3.0 |
+| 3 | Attendance (mark + monthly view) + dashboard (3 widgets) | 1.0–1.5 |
+| 4 | AI: policy assistant (with section citation + "I don't know") + resume screening (requirement×resume matrix with quotes); no-key degradation | 1.5 |
+| 5 | Seed data load, polish validation/error messages, README decision log, screen recording, one-page note | 1.0 |
+
+**Scope-guard:** If time runs out, priority order = E (rules) > A (server auth) > D > B > C/F > G. A perfect rule engine beats a fancy AI demo.
+
+## 9. One-line Summary
+
+Build a three-role HRMS (employees / attendance / leave-with-exact-accrual-rules / dashboard) with **server-enforced RBAC**, an **exact leave-rule engine** with documented edge-case decisions, **two real-LLM features** (grounded policy assistant with citations + requirement-level resume screener) that degrade cleanly without an API key — seeded from provided files, covered by ≥5 rule tests, persisted, and delivered with repo + run instructions + demo logins + 5-min video + one-page note.

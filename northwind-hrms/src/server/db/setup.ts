@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { applySchema, getDb } from './client';
+import { seedDatabase } from './seed';
 
 function ensureEnvFile(): void {
   const envPath = path.resolve(process.cwd(), '.env');
@@ -29,6 +30,7 @@ async function main() {
   const db = getDb();
   applySchema(db);
   console.log('Applied schema.sql to SQLite database.');
+  seedDatabase(db);
   db.close();
 }
 

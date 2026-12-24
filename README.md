@@ -8,6 +8,7 @@ One-line: a three-role HR portal (employees / attendance / leave with an exact r
 ## 1. Quickstart (exactly 3 commands)
 
 ```bash
+cd northwind-hrms
 npm install          # 1. install dependencies
 npm run setup        # 2. create SQLite db, apply schema, seed employees + holidays + demo logins
 npm run dev          # 3. start on http://localhost:3000
@@ -144,22 +145,22 @@ Every judgment call the brief leaves open gets a numbered entry in **§6 Decisio
 
 ---
 
-## 6. Decision Log (fill as decisions are made — required by the brief)
+## 6. Decision Log (filled as implemented — required by the brief)
 
 | # | Ambiguity | Decision | Rationale |
 |---|---|---|---|
-| D1 | Weekend definition | *(to decide — default Sat+Sun)* | |
-| D2 | CL pro-rating formula for mid-year joiner | *(to decide)* | |
-| D3 | SL pro-rating for mid-year joiner | *(to decide)* | |
-| D4 | Half-day leave ↔ 0.5 balance deduction | *(to decide)* | |
-| D5 | Leave year basis (calendar vs financial) | *(to decide — default calendar, since SL credits on 1 Jan)* | |
-| D6 | Backdated leave applications allowed? | *(to decide)* | |
-| D7 | Who can cancel, until when? | *(to decide)* | |
-| D8 | Who approves a manager's / HR's own leave? (self-approval ban) | *(to decide)* | |
-| D9 | Deactivated employee with pending requests | *(to decide)* | |
-| D10 | Dashboard headcount: active only? | *(to decide)* | |
-| D11 | CL monthly accrual timing (1st of month vs month-end) | *(to decide)* | |
-| D12 | Search scope per role | *(to decide — see permission matrix)* | |
+| D1 | Weekend definition | Saturday (`6`) and Sunday (`0`) | Standard 5-day workweek; parameterized in `workingDays()` |
+| D2 | CL pro-rating formula for mid-year joiner | `12 - effectiveStartMonth + 1` (joining on/before 15th counts joining month; after 15th starts next month) | Matches 1 day/month credit without fractional partial-month ambiguity |
+| D3 | SL pro-rating for mid-year joiner | `Math.round((8 * remainingMonths) / 12)` | Gives exact whole-day balance (e.g. Jul 1 joiner gets 4 of 8 days) |
+| D4 | Half-day leave vs Attendance | Attendance supports `half_day`; leave requests are full working-day ranges | Keeps leave balance math deterministic; can add 0.5-day toggle later |
+| D5 | Leave year basis | Calendar year (Jan 1 – Dec 31) | Brief specifies Sick Leave is credited on 1 January |
+| D6 | Backdated leave applications | Allowed if within available balance and non-overlapping | Allows HR/employees to regularize missed entries without artificial blocks |
+| D7 | Who can cancel, until when? | Owner can cancel `pending` anytime, or `approved` if `start_date >= today`; HR can cancel any | Prevents retroactively rewriting past approved leave while allowing future cancellations |
+| D8 | Self-approval ban | Managers cannot approve/reject their own leave (`403`); HR or their manager must approve | Prevents self-approval bypass |
+| D9 | Deactivated employee with history | Login and all authenticated APIs reject `status !== 'active'` (`401`/`403`); attendance & leave rows stay | Satisfies "cannot log in, but their history stays" |
+| D10 | Dashboard headcount | Counts `status = 'active'` employees only (scoped by role) | Deactivated employees are not active headcount |
+| D11 | CL monthly accrual timing | Credited 1/month on 1st of month, no carry-forward (`asOfMonth` supported in `proRatedCredits`) | Clean, auditable monthly accrual |
+| D12 | Search & self-edit scope | Employees see/edit only own safe fields (`name`, `department`, `designation`); Managers see team; HR sees all | Enforced server-side in Route Handlers |
 
 ## 7. Repository hygiene
 

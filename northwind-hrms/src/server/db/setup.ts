@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { applySchema, getDb } from './client';
 import { seedDatabase } from './seed';
+import { buildPolicyIndexFromPdf } from '../ai/policyIndex';
 
 function ensureEnvFile(): void {
   const envPath = path.resolve(process.cwd(), '.env');
@@ -32,6 +33,17 @@ async function main() {
   console.log('Applied schema.sql to SQLite database.');
   seedDatabase(db);
   db.close();
+
+  const attachDir = path.resolve(process.cwd(), 'attachments');
+  if (fs.existsSync(attachDir)) {
+    const policyFile = fs
+      .readdirSync(attachDir)
+      .find((f) => f.toLowerCase().endsWith('.pdf') && f.toLowerCase().includes('policy'));
+    if (policyFile) {
+      const sections = await buildPolicyIndexFromPdf(path.join(attachDir, policyFile));
+      console.log(`Indexed ${sections.length} policy sections from ${policyFile}.`);
+    }
+  }
 }
 
 main().catch((err) => {
